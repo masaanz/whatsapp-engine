@@ -1,0 +1,210 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "linux-musl"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String    @id @default(uuid())
+  email          String    @unique
+  phoneNumber    String?
+  passwordHash   String
+  companyName    String?
+  role           Role      @default(USER)
+  webhookUrl     String?
+  createdAt      DateTime  @default(now())
+
+  sessions       WhatsappSession[]
+  subscriptions  Subscription[]
+  messages       Message[]
+  transactions   Transaction[]
+  apiKeys        ApiKey[]
+  contacts       Contact[]
+  campaigns      Campaign[]
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model WhatsappSession {
+  id           String    @id @default(uuid())
+  userId       String
+  sessionName  String
+  status       SessionStatus @default(DISCONNECTED)
+  authState    Json?     // Stores Baileys credentials and keys
+  phoneNumber  String?
+  qrCode       String?   @db.Text
+  
+  user         User      @relation(fields: [userId], references: [id])
+  messages     Message[]
+  apiKeys      ApiKey[]
+  campaigns    Campaign[]
+}
+
+enum SessionStatus {
+  INITIALIZING
+  DISCONNECTED
+  QR_READY
+  CONNECTED
+}
+
+model Package {
+  id                      String    @id @default(uuid())
+  name                    String
+  priceMonthly            Decimal   @db.Decimal(10, 2)
+  messageLimit            Int
+  featureMediaAttachment  Boolean   @default(false)
+  deviceLimit             Int       @default(1)
+  isActive                Boolean   @default(true)
+  isAddon                 Boolean   @default(false)
+
+  subscriptions           Subscription[]
+  transactions            Transaction[]
+}
+
+model Subscription {
+  id                     String    @id @default(uuid())
+  userId                 String
+  packageId              String
+  status                 SubStatus @default(INACTIVE)
+  currentPeriodEnd       DateTime?
+  messagesSentThisCycle  Int       @default(0)
+  addonMessageLimit      Int       @default(0)
+  addonDeviceLimit       Int       @default(0)
+
+  user                   User      @relation(fields: [userId], references: [id])
+  package                Package   @relation(fields: [packageId], references: [id])
+}
+
+enum SubStatus {
+  ACTIVE
+  CANCELED
+  PAST_DUE
+  INACTIVE
+}
+
+model Message {
+  id             String    @id @default(uuid())
+  userId         String
+  sessionId      String
+  recipientNumber String
+  direction      String    @default("OUTBOUND") // INBOUND or OUTBOUND
+  status         MessageStatus @default(QUEUED)
+  messageType    String    // text, image, document
+  content        String?
+  mediaUrl       String?
+  idempotencyKey String?
+  createdAt      DateTime  @default(now())
+
+  user           User      @relation(fields: [userId], references: [id])
+  session        WhatsappSession @relation(fields: [sessionId], references: [id])
+
+  @@unique([userId, idempotencyKey])
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+model Transaction {
+  id             String    @id @default(uuid())
+  userId         String
+  packageId      String
+  amount         Decimal   @db.Decimal(10, 2)
+  status         TxStatus  @default(PENDING)
+  proofImageUrl  String?
+  paymentMethod  String    @default("MANUAL")
+  paymentReference String? 
+  qrString       String?   @db.Text
+  createdAt      DateTime  @default(now())
+
+  user           User      @relation(fields: [userId], references: [id])
+  package        Package   @relation(fields: [packageId], references: [id])
+}
+
+enum TxStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ApiKey {
+  id        String   @id @default(uuid())
+  userId    String
+  sessionId String?
+  keyHash   String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id])
+  session   WhatsappSession? @relation(fields: [sessionId], references: [id])
+}
+
+model AppSetting {
+  key   String @id
+  value String?
+}
+
+model Contact {
+  id           String   @id @default(uuid())
+  userId       String
+  name         String
+  phoneNumber  String
+  createdAt    DateTime @default(now())
+
+  user         User     @relation(fields: [userId], references: [id])
+}
+
+model Campaign {
+  id              String   @id @default(uuid())
+  userId          String
+  sessionId       String
+  name            String
+  status          CampaignStatus @default(DRAFT)
+  messageTemplate String
+  delayMin        Int      @default(5)
+  delayMax        Int      @default(10)
+  mediaUrl        String?
+  mediaType       String?
+  scheduledAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  user            User     @relation(fields: [userId], references: [id])
+  session         WhatsappSession @relation(fields: [sessionId], references: [id])
+  targets         CampaignTarget[]
+}
+
+model CampaignTarget {
+  id              String   @id @default(uuid())
+  campaignId      String
+  name            String
+  phoneNumber     String
+  status          TargetStatus @default(PENDING)
+  errorMessage    String?
+  createdAt       DateTime @default(now())
+  
+  campaign        Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+}
+
+enum TargetStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  PROCESSING
+  COMPLETED
+}
